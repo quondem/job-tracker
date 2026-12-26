@@ -1,65 +1,65 @@
 package database
 
 import (
+	"context"
 	"fmt"
-	"github.com/quondem/job-tracker/internal/models"
 	"time"
 
-	"github.com/jmoiron/sqlx"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/quondem/job-tracker/internal/models"
 )
 
 type TaskStore struct {
-	db *sqlx.DB
+	pool *pgxpool.Pool
 }
 
-func NewTaskStore(db *sqlx.DB) *TaskStore {
-	return &TaskStore{db: db}
+func NewTaskStore(pool *pgxpool.Pool) *TaskStore {
+	return &TaskStore{pool: pool}
 }
 
-func (s *TaskStore) GetAll() ([]models.Task, error) {
-	var tasks []models.Task
-
+func (s *TaskStore) GetAll(ctx context.Context) ([]models.Task, error) {
 	query := `
 SELECT id, title, description, completed, created_at, updated_at
 FROM tasks
-order by created_at desc;`
+ORDER BY created_at DESC;`
 
-	err := s.db.Select(&tasks, query)
+	rows, err := s.pool.Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
 
-	return tasks, nil
+	return pgx.CollectRows(rows, pgx.RowToStructByName[models.Task])
 }
 
-func (s *TaskStore) GetByID(id int) (models.Task, error) {
-	var task models.Task
-
+func (s *TaskStore) GetByID(ctx context.Context, id int) (models.Task, error) {
 	query := `
 SELECT id, title, description, completed, created_at, updated_at
 FROM tasks
-where id = $1;`
+WHERE id = $1;`
 
-	err := s.db.Get(&task, query, id)
+	rows, err := s.pool.Query(ctx, query, id)
 	if err != nil {
 		return models.Task{}, err
 	}
 
-	return task, nil
+	return pgx.CollectOneRow(rows, pgx.RowToStructByName[models.Task])
 }
 
-func (s *TaskStore) Create(input models.CreateTaskInput) (*models.Task, error) {
-	var task models.Task
-
+func (s *TaskStore) Create(ctx context.Context, input models.CreateTaskInput) (*models.Task, error) {
 	query := `
 INSERT INTO tasks (title, description, completed, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5)
-returning id, title, description, completed, created_at, updated_at;`
+RETURNING id, title, description, completed, created_at, updated_at;`
 
 	now := time.Now()
 
-	err := s.db.QueryRowx(query, input.Title, input.Description, input.Completed, now, now).StructScan(&task)
+	rows, err := s.pool.Query(ctx, query, input.Title, input.Description, input.Completed, now, now)
+	if err != nil {
+		return nil, err
+	}
 
+	task, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[models.Task])
 	if err != nil {
 		return nil, err
 	}
@@ -67,8 +67,8 @@ returning id, title, description, completed, created_at, updated_at;`
 	return &task, nil
 }
 
-func (s *TaskStore) Update(id int, input models.UpdateTaskInput) (*models.Task, error) {
-	task, err := s.GetByID(id)
+func (s *TaskStore) Update(ctx context.Context, id int, input models.UpdateTaskInput) (*models.Task, error) {
+	task, err := s.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -90,12 +90,15 @@ func (s *TaskStore) Update(id int, input models.UpdateTaskInput) (*models.Task, 
 	query := `
 UPDATE tasks
 SET title = $1, description = $2, completed = $3, updated_at = $4
-where id = $5
-returning id, title, description, completed, created_at, updated_at;`
+WHERE id = $5
+RETURNING id, title, description, completed, created_at, updated_at;`
 
-	var updatedTask models.Task
+	rows, err := s.pool.Query(ctx, query, task.Title, task.Description, task.Completed, task.UpdatedAt, id)
+	if err != nil {
+		return nil, err
+	}
 
-	err = s.db.QueryRowx(query, task.Title, task.Description, task.Completed, task.UpdatedAt, id).StructScan(&updatedTask)
+	updatedTask, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[models.Task])
 	if err != nil {
 		return nil, err
 	}
@@ -103,21 +106,15 @@ returning id, title, description, completed, created_at, updated_at;`
 	return &updatedTask, nil
 }
 
-func (s *TaskStore) Delete(id int) error {
+func (s *TaskStore) Delete(ctx context.Context, id int) error {
 	query := `DELETE FROM tasks WHERE id = $1;`
 
-	result, err := s.db.Exec(query, id)
-
+	tag, err := s.pool.Exec(ctx, query, id)
 	if err != nil {
 		return err
 	}
 
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-
-	if rows == 0 {
+	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("task with id %d not found", id)
 	}
 
