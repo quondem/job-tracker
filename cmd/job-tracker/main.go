@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
@@ -15,16 +16,21 @@ func main() {
 		log.Fatal(err)
 	}
 
-	db, err := database.Connect(cfg.DatabaseURL)
+	ctx := context.Background()
+
+	pool, err := database.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer pool.Close()
 
-	defer db.Close()
+	if err := database.Migrate(pool); err != nil {
+		log.Fatal(err)
+	}
 
 	log.Println("Успешно подключено к БД")
 
-	taskStore := database.NewTaskStore(db)
+	taskStore := database.NewTaskStore(pool)
 
 	handler := handlers.NewHandlers(taskStore)
 

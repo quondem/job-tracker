@@ -1,13 +1,13 @@
 package handlers
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/quondem/job-tracker/internal/database"
 	"github.com/quondem/job-tracker/internal/models"
 )
@@ -33,7 +33,7 @@ func respondWithError(w http.ResponseWriter, statusCode int, message string) {
 }
 
 func (h *Handlers) GetAllTasks(w http.ResponseWriter, r *http.Request) {
-	tasks, err := h.store.GetAll()
+	tasks, err := h.store.GetAll(r.Context())
 
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Ошибка получения задач")
@@ -54,10 +54,10 @@ func (h *Handlers) GetTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := h.store.GetByID(id)
+	task, err := h.store.GetByID(r.Context(), id)
 
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) {
 			respondWithError(w, http.StatusNotFound, "Задача не найдена")
 		} else {
 			respondWithError(w, http.StatusInternalServerError, err.Error())
@@ -81,7 +81,7 @@ func (h *Handlers) CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := h.store.Create(input)
+	task, err := h.store.Create(r.Context(), input)
 
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, err.Error())
@@ -115,10 +115,10 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := h.store.Update(id, input)
+	task, err := h.store.Update(r.Context(), id, input)
 
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) {
 			respondWithError(w, http.StatusNotFound, "Задача не найдена")
 		} else {
 			respondWithError(w, http.StatusInternalServerError, err.Error())
@@ -139,7 +139,7 @@ func (h *Handlers) DeleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = h.store.Delete(id)
+	err = h.store.Delete(r.Context(), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			respondWithError(w, http.StatusNotFound, err.Error())
