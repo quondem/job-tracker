@@ -7,7 +7,9 @@ import (
 
 	"github.com/quondem/job-tracker/internal/config"
 	"github.com/quondem/job-tracker/internal/database"
-	"github.com/quondem/job-tracker/internal/handlers"
+	"github.com/quondem/job-tracker/internal/handler"
+	"github.com/quondem/job-tracker/internal/repository"
+	"github.com/quondem/job-tracker/internal/service"
 )
 
 func main() {
@@ -30,16 +32,12 @@ func main() {
 
 	log.Println("Успешно подключено к БД")
 
-	taskStore := database.NewTaskStore(pool)
-
-	handler := handlers.NewHandlers(taskStore)
+	appRepo := repository.NewApplicationRepository(pool)
+	appService := service.NewApplicationService(appRepo)
+	appHandler := handler.NewApplicationHandler(appService)
 
 	mux := http.NewServeMux()
-
-	mux.HandleFunc("/tasks", methodHandler(handler.GetAllTasks, "GET"))
-	mux.HandleFunc("/tasks/create", methodHandler(handler.CreateTask, "POST"))
-
-	mux.HandleFunc("/tasks/", taskIDHandler(handler))
+	appHandler.RegisterRoutes(mux)
 
 	loggedMux := loggingMiddleware(mux)
 
@@ -48,31 +46,6 @@ func main() {
 	err = http.ListenAndServe(serverAddr, loggedMux)
 	if err != nil {
 		log.Fatal(err)
-	}
-}
-
-func methodHandler(handlerFunc http.HandlerFunc, allowedMethod string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != allowedMethod {
-			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
-			return
-		}
-		handlerFunc(w, r)
-	}
-}
-
-func taskIDHandler(handler *handlers.Handlers) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet:
-			handler.GetTask(w, r)
-		case http.MethodPut:
-			handler.UpdateTask(w, r)
-		case http.MethodDelete:
-			handler.DeleteTask(w, r)
-		default:
-			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
-		}
 	}
 }
 
