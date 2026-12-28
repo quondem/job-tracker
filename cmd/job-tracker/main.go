@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/quondem/job-tracker/internal/config"
 	"github.com/quondem/job-tracker/internal/database"
@@ -16,6 +20,9 @@ import (
 )
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("failed to load config", slog.Any("error", err))
@@ -23,8 +30,6 @@ func main() {
 	}
 
 	log := logger.New(cfg.LogLevel)
-
-	ctx := context.Background()
 
 	pool, err := database.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -52,10 +57,38 @@ func main() {
 	h = middleware.Logging(log)(h)
 
 	serverAddr := ":" + cfg.ServerPort
-	log.Info("starting server", slog.String("addr", serverAddr), slog.String("log_level", cfg.LogLevel))
 
-	if err := http.ListenAndServe(serverAddr, h); err != nil {
-		log.Error("server failed", slog.Any("error", err))
-		os.Exit(1)
+	srv := &http.Server{
+		Addr:         serverAddr,
+		Handler:      h,
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info("starting server", slog.String("addr", serverAddr), slog.String("log_level", cfg.LogLevel))
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case err := <-errCh:
+		log.Error("server failed", slog.Any("error", err))
+		pool.Close()
+		os.Exit(1)
+	case <-ctx.Done():
+		log.Info("shutting down server")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Error("server shutdown failed", slog.Any("error", err))
+	}
+
+	log.Info("server stopped")
 }
