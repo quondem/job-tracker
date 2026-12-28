@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -20,10 +21,14 @@ type ApplicationService interface {
 
 type ApplicationHandler struct {
 	service ApplicationService
+	log     *slog.Logger
 }
 
-func NewApplicationHandler(service ApplicationService) *ApplicationHandler {
-	return &ApplicationHandler{service: service}
+func NewApplicationHandler(service ApplicationService, log *slog.Logger) *ApplicationHandler {
+	return &ApplicationHandler{
+		service: service,
+		log:     log,
+	}
 }
 
 func (h *ApplicationHandler) RegisterRoutes(mux *http.ServeMux) {
@@ -38,7 +43,7 @@ func (h *ApplicationHandler) RegisterRoutes(mux *http.ServeMux) {
 func (h *ApplicationHandler) GetAll(w http.ResponseWriter, r *http.Request) {
 	apps, err := h.service.GetAll(r.Context())
 	if err != nil {
-		handleServiceError(w, err)
+		h.handleServiceError(w, r, err)
 		return
 	}
 
@@ -54,7 +59,7 @@ func (h *ApplicationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 
 	app, err := h.service.GetByID(r.Context(), id)
 	if err != nil {
-		handleServiceError(w, err)
+		h.handleServiceError(w, r, err)
 		return
 	}
 
@@ -70,7 +75,7 @@ func (h *ApplicationHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	app, err := h.service.Create(r.Context(), req.toModel())
 	if err != nil {
-		handleServiceError(w, err)
+		h.handleServiceError(w, r, err)
 		return
 	}
 
@@ -92,7 +97,7 @@ func (h *ApplicationHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	app, err := h.service.Update(r.Context(), id, req.toModel())
 	if err != nil {
-		handleServiceError(w, err)
+		h.handleServiceError(w, r, err)
 		return
 	}
 
@@ -107,7 +112,7 @@ func (h *ApplicationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.service.Delete(r.Context(), id); err != nil {
-		handleServiceError(w, err)
+		h.handleServiceError(w, r, err)
 		return
 	}
 
@@ -122,13 +127,19 @@ func parseID(r *http.Request) (int64, error) {
 	return id, nil
 }
 
-func handleServiceError(w http.ResponseWriter, err error) {
+func (h *ApplicationHandler) handleServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, model.ErrNotFound):
 		respondWithError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, model.ErrInvalidInput):
 		respondWithError(w, http.StatusBadRequest, err.Error())
 	default:
+		h.log.Error(
+			"unexpected handler error",
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Any("error", err),
+		)
 		respondWithError(w, http.StatusInternalServerError, "internal server error")
 	}
 }
