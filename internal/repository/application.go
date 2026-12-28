@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -86,26 +87,24 @@ RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, cr
 	return record.toModel(), nil
 }
 
-func (r *ApplicationRepository) Update(ctx context.Context, app model.Application) (model.Application, error) {
-	query := `
-UPDATE applications
-SET company = $1, position = $2, vacancy_url = $3, salary_min = $4, salary_max = $5, status = $6, updated_at = NOW()
-WHERE id = $7
-RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at;`
-
-	rows, err := r.pool.Query(
-		ctx,
-		query,
-		app.Company,
-		app.Position,
-		app.VacancyURL,
-		app.SalaryMin,
-		app.SalaryMax,
-		string(app.Status),
-		app.ID,
-	)
+func (r *ApplicationRepository) Update(ctx context.Context, id int64, updateFn func(app *model.Application) error) (model.Application, error) {
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return model.Application{}, err
+		return model.Application{}, fmt.Errorf("repository.Update begin tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	selectQuery := `
+SELECT id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at
+FROM applications
+WHERE id = $1
+FOR UPDATE;`
+
+	rows, err := tx.Query(ctx, selectQuery, id)
+	if err != nil {
+		return model.Application{}, fmt.Errorf("repository.Update select: %w", err)
 	}
 
 	record, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[applicationRecord])
@@ -113,10 +112,48 @@ RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, cr
 		if errors.Is(err, pgx.ErrNoRows) {
 			return model.Application{}, model.ErrNotFound
 		}
+		return model.Application{}, fmt.Errorf("repository.Update scan current: %w", err)
+	}
+
+	app := record.toModel()
+	if err := updateFn(&app); err != nil {
 		return model.Application{}, err
 	}
 
-	return record.toModel(), nil
+	updateQuery := `
+UPDATE applications
+SET company = $1, position = $2, vacancy_url = $3, salary_min = $4, salary_max = $5, status = $6, updated_at = NOW()
+WHERE id = $7
+RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at;`
+
+	rows, err = tx.Query(
+		ctx,
+		updateQuery,
+		app.Company,
+		app.Position,
+		app.VacancyURL,
+		app.SalaryMin,
+		app.SalaryMax,
+		string(app.Status),
+		id,
+	)
+	if err != nil {
+		return model.Application{}, fmt.Errorf("repository.Update update: %w", err)
+	}
+
+	updatedRecord, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[applicationRecord])
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.Application{}, model.ErrNotFound
+		}
+		return model.Application{}, fmt.Errorf("repository.Update scan updated: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return model.Application{}, fmt.Errorf("repository.Update commit: %w", err)
+	}
+
+	return updatedRecord.toModel(), nil
 }
 
 func (r *ApplicationRepository) Delete(ctx context.Context, id int64) error {
