@@ -12,7 +12,7 @@ type ApplicationRepository interface {
 	GetAll(ctx context.Context) ([]model.Application, error)
 	GetByID(ctx context.Context, id int64) (model.Application, error)
 	Create(ctx context.Context, input model.CreateApplicationInput) (model.Application, error)
-	Update(ctx context.Context, app model.Application) (model.Application, error)
+	Update(ctx context.Context, id int64, updateFn func(app *model.Application) error) (model.Application, error)
 	Delete(ctx context.Context, id int64) error
 }
 
@@ -55,46 +55,39 @@ func (s *ApplicationService) Create(ctx context.Context, input model.CreateAppli
 }
 
 func (s *ApplicationService) Update(ctx context.Context, id int64, input model.UpdateApplicationInput) (model.Application, error) {
-	app, err := s.repo.GetByID(ctx, id)
-	if err != nil {
-		return model.Application{}, err
-	}
+	return s.repo.Update(ctx, id, func(app *model.Application) error {
+		if input.Company != nil {
+			app.Company = strings.TrimSpace(*input.Company)
+		}
 
-	if input.Company != nil {
-		app.Company = strings.TrimSpace(*input.Company)
-	}
+		if input.Position != nil {
+			app.Position = strings.TrimSpace(*input.Position)
+		}
 
-	if input.Position != nil {
-		app.Position = strings.TrimSpace(*input.Position)
-	}
+		if input.VacancyURL != nil {
+			app.VacancyURL = strings.TrimSpace(*input.VacancyURL)
+		}
 
-	if input.VacancyURL != nil {
-		app.VacancyURL = strings.TrimSpace(*input.VacancyURL)
-	}
+		if input.SalaryMin != nil {
+			app.SalaryMin = input.SalaryMin
+		}
 
-	if input.SalaryMin != nil {
-		app.SalaryMin = input.SalaryMin
-	}
+		if input.SalaryMax != nil {
+			app.SalaryMax = input.SalaryMax
+		}
 
-	if input.SalaryMax != nil {
-		app.SalaryMax = input.SalaryMax
-	}
+		if input.Status != nil {
+			app.Status = *input.Status
+		}
 
-	if input.Status != nil {
-		app.Status = *input.Status
-	}
-
-	if err := validateApplication(
-		app.Company,
-		app.Position,
-		app.SalaryMin,
-		app.SalaryMax,
-		app.Status,
-	); err != nil {
-		return model.Application{}, err
-	}
-
-	return s.repo.Update(ctx, app)
+		return validateApplication(
+			app.Company,
+			app.Position,
+			app.SalaryMin,
+			app.SalaryMax,
+			app.Status,
+		)
+	})
 }
 
 func (s *ApplicationService) Delete(ctx context.Context, id int64) error {

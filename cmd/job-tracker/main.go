@@ -31,14 +31,17 @@ func main() {
 
 	log := logger.New(cfg.LogLevel)
 
-	pool, err := database.Connect(ctx, cfg.DatabaseURL)
+	startupCtx, cancelStartup := context.WithTimeout(ctx, 15*time.Second)
+	defer cancelStartup()
+
+	pool, err := database.Connect(startupCtx, cfg.DatabaseURL)
 	if err != nil {
 		log.Error("failed to connect to database", slog.Any("error", err))
 		os.Exit(1)
 	}
 	defer pool.Close()
 
-	if err := database.Migrate(pool); err != nil {
+	if err := database.Migrate(startupCtx, pool); err != nil {
 		log.Error("failed to run migrations", slog.Any("error", err))
 		os.Exit(1)
 	}
