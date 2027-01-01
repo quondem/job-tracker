@@ -8,15 +8,16 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/quondem/job-tracker/internal/middleware"
 	"github.com/quondem/job-tracker/internal/model"
 )
 
 type ApplicationService interface {
-	GetAll(ctx context.Context) ([]model.Application, error)
-	GetByID(ctx context.Context, id int64) (model.Application, error)
-	Create(ctx context.Context, input model.CreateApplicationInput) (model.Application, error)
-	Update(ctx context.Context, id int64, input model.UpdateApplicationInput) (model.Application, error)
-	Delete(ctx context.Context, id int64) error
+	GetAll(ctx context.Context, userID int64) ([]model.Application, error)
+	GetByID(ctx context.Context, userID, id int64) (model.Application, error)
+	Create(ctx context.Context, userID int64, input model.CreateApplicationInput) (model.Application, error)
+	Update(ctx context.Context, userID, id int64, input model.UpdateApplicationInput) (model.Application, error)
+	Delete(ctx context.Context, userID, id int64) error
 }
 
 type ApplicationHandler struct {
@@ -31,17 +32,23 @@ func NewApplicationHandler(service ApplicationService, log *slog.Logger) *Applic
 	}
 }
 
-func (h *ApplicationHandler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /applications", h.GetAll)
-	mux.HandleFunc("POST /applications", h.Create)
-	mux.HandleFunc("GET /applications/{id}", h.GetByID)
-	mux.HandleFunc("PUT /applications/{id}", h.Update)
-	mux.HandleFunc("PATCH /applications/{id}", h.Update)
-	mux.HandleFunc("DELETE /applications/{id}", h.Delete)
+func (h *ApplicationHandler) RegisterRoutes(mux *http.ServeMux, authMiddleware func(http.Handler) http.Handler) {
+	mux.Handle("GET /applications", authMiddleware(http.HandlerFunc(h.GetAll)))
+	mux.Handle("POST /applications", authMiddleware(http.HandlerFunc(h.Create)))
+	mux.Handle("GET /applications/{id}", authMiddleware(http.HandlerFunc(h.GetByID)))
+	mux.Handle("PUT /applications/{id}", authMiddleware(http.HandlerFunc(h.Update)))
+	mux.Handle("PATCH /applications/{id}", authMiddleware(http.HandlerFunc(h.Update)))
+	mux.Handle("DELETE /applications/{id}", authMiddleware(http.HandlerFunc(h.Delete)))
 }
 
 func (h *ApplicationHandler) GetAll(w http.ResponseWriter, r *http.Request) {
-	apps, err := h.service.GetAll(r.Context())
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		respondWithError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	apps, err := h.service.GetAll(r.Context(), userID)
 	if err != nil {
 		h.handleServiceError(w, r, err)
 		return
@@ -51,13 +58,19 @@ func (h *ApplicationHandler) GetAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ApplicationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		respondWithError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	id, err := parseID(r)
 	if err != nil {
 		respondWithError(w, http.StatusBadRequest, "invalid application id")
 		return
 	}
 
-	app, err := h.service.GetByID(r.Context(), id)
+	app, err := h.service.GetByID(r.Context(), userID, id)
 	if err != nil {
 		h.handleServiceError(w, r, err)
 		return
@@ -67,13 +80,21 @@ func (h *ApplicationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ApplicationHandler) Create(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		respondWithError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+
 	var req createApplicationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		respondWithError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
-	app, err := h.service.Create(r.Context(), req.toModel())
+	app, err := h.service.Create(r.Context(), userID, req.toModel())
 	if err != nil {
 		h.handleServiceError(w, r, err)
 		return
@@ -83,11 +104,19 @@ func (h *ApplicationHandler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ApplicationHandler) Update(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		respondWithError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	id, err := parseID(r)
 	if err != nil {
 		respondWithError(w, http.StatusBadRequest, "invalid application id")
 		return
 	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 
 	var req updateApplicationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -95,7 +124,7 @@ func (h *ApplicationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	app, err := h.service.Update(r.Context(), id, req.toModel())
+	app, err := h.service.Update(r.Context(), userID, id, req.toModel())
 	if err != nil {
 		h.handleServiceError(w, r, err)
 		return
@@ -105,13 +134,19 @@ func (h *ApplicationHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ApplicationHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		respondWithError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	id, err := parseID(r)
 	if err != nil {
 		respondWithError(w, http.StatusBadRequest, "invalid application id")
 		return
 	}
 
-	if err := h.service.Delete(r.Context(), id); err != nil {
+	if err := h.service.Delete(r.Context(), userID, id); err != nil {
 		h.handleServiceError(w, r, err)
 		return
 	}

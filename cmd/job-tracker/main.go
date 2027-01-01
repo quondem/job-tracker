@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/quondem/job-tracker/internal/auth"
 	"github.com/quondem/job-tracker/internal/config"
 	"github.com/quondem/job-tracker/internal/database"
 	"github.com/quondem/job-tracker/internal/handler"
@@ -48,12 +49,21 @@ func main() {
 
 	log.Info("connected to database")
 
+	tokenManager := auth.NewTokenManager(cfg.JWTSecret, cfg.JWTTTL)
+
+	userRepo := repository.NewUserRepository(pool)
+	authService := service.NewAuthService(userRepo, tokenManager)
+	authHandler := handler.NewAuthHandler(authService, log)
+
 	appRepo := repository.NewApplicationRepository(pool)
 	appService := service.NewApplicationService(appRepo)
 	appHandler := handler.NewApplicationHandler(appService, log)
 
+	authMW := middleware.Auth(tokenManager)
+
 	mux := http.NewServeMux()
-	appHandler.RegisterRoutes(mux)
+	authHandler.RegisterRoutes(mux)
+	appHandler.RegisterRoutes(mux, authMW)
 
 	var h http.Handler = mux
 	h = middleware.Recover(log)(h)

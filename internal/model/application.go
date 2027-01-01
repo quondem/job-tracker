@@ -32,6 +32,7 @@ var (
 
 type Application struct {
 	ID         int64
+	UserID     int64
 	Company    string
 	Position   string
 	VacancyURL string

@@ -9,11 +9,11 @@ import (
 )
 
 type ApplicationRepository interface {
-	GetAll(ctx context.Context) ([]model.Application, error)
-	GetByID(ctx context.Context, id int64) (model.Application, error)
-	Create(ctx context.Context, input model.CreateApplicationInput) (model.Application, error)
-	Update(ctx context.Context, id int64, updateFn func(app *model.Application) error) (model.Application, error)
-	Delete(ctx context.Context, id int64) error
+	GetAll(ctx context.Context, userID int64) ([]model.Application, error)
+	GetByID(ctx context.Context, userID, id int64) (model.Application, error)
+	Create(ctx context.Context, userID int64, input model.CreateApplicationInput) (model.Application, error)
+	Update(ctx context.Context, userID, id int64, updateFn func(app *model.Application) error) (model.Application, error)
+	Delete(ctx context.Context, userID, id int64) error
 }
 
 type ApplicationService struct {
@@ -24,15 +24,15 @@ func NewApplicationService(repo ApplicationRepository) *ApplicationService {
 	return &ApplicationService{repo: repo}
 }
 
-func (s *ApplicationService) GetAll(ctx context.Context) ([]model.Application, error) {
-	return s.repo.GetAll(ctx)
+func (s *ApplicationService) GetAll(ctx context.Context, userID int64) ([]model.Application, error) {
+	return s.repo.GetAll(ctx, userID)
 }
 
-func (s *ApplicationService) GetByID(ctx context.Context, id int64) (model.Application, error) {
-	return s.repo.GetByID(ctx, id)
+func (s *ApplicationService) GetByID(ctx context.Context, userID, id int64) (model.Application, error) {
+	return s.repo.GetByID(ctx, userID, id)
 }
 
-func (s *ApplicationService) Create(ctx context.Context, input model.CreateApplicationInput) (model.Application, error) {
+func (s *ApplicationService) Create(ctx context.Context, userID int64, input model.CreateApplicationInput) (model.Application, error) {
 	input.Company = strings.TrimSpace(input.Company)
 	input.Position = strings.TrimSpace(input.Position)
 	input.VacancyURL = strings.TrimSpace(input.VacancyURL)
@@ -51,11 +51,11 @@ func (s *ApplicationService) Create(ctx context.Context, input model.CreateAppli
 		return model.Application{}, err
 	}
 
-	return s.repo.Create(ctx, input)
+	return s.repo.Create(ctx, userID, input)
 }
 
-func (s *ApplicationService) Update(ctx context.Context, id int64, input model.UpdateApplicationInput) (model.Application, error) {
-	return s.repo.Update(ctx, id, func(app *model.Application) error {
+func (s *ApplicationService) Update(ctx context.Context, userID, id int64, input model.UpdateApplicationInput) (model.Application, error) {
+	return s.repo.Update(ctx, userID, id, func(app *model.Application) error {
 		if input.Company != nil {
 			app.Company = strings.TrimSpace(*input.Company)
 		}
@@ -90,8 +90,8 @@ func (s *ApplicationService) Update(ctx context.Context, id int64, input model.U
 	})
 }
 
-func (s *ApplicationService) Delete(ctx context.Context, id int64) error {
-	return s.repo.Delete(ctx, id)
+func (s *ApplicationService) Delete(ctx context.Context, userID, id int64) error {
+	return s.repo.Delete(ctx, userID, id)
 }
 
 func validateApplication(
