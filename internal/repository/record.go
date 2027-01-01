@@ -8,6 +8,7 @@ import (
 
 type applicationRecord struct {
 	ID         int64     `db:"id"`
+	UserID     int64     `db:"user_id"`
 	Company    string    `db:"company"`
 	Position   string    `db:"position"`
 	VacancyURL string    `db:"vacancy_url"`
@@ -21,6 +22,7 @@ type applicationRecord struct {
 func (r applicationRecord) toModel() model.Application {
 	return model.Application{
 		ID:         r.ID,
+		UserID:     r.UserID,
 		Company:    r.Company,
 		Position:   r.Position,
 		VacancyURL: r.VacancyURL,

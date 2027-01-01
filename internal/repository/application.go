@@ -18,34 +18,35 @@ func NewApplicationRepository(pool *pgxpool.Pool) *ApplicationRepository {
 	return &ApplicationRepository{pool: pool}
 }
 
-func (r *ApplicationRepository) GetAll(ctx context.Context) ([]model.Application, error) {
+func (r *ApplicationRepository) GetAll(ctx context.Context, userID int64) ([]model.Application, error) {
 	query := `
-SELECT id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at
+SELECT id, user_id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at
 FROM applications
+WHERE user_id = $1
 ORDER BY created_at DESC;`
 
-	rows, err := r.pool.Query(ctx, query)
+	rows, err := r.pool.Query(ctx, query, userID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("repository.GetAll query: %w", err)
 	}
 
 	records, err := pgx.CollectRows(rows, pgx.RowToStructByName[applicationRecord])
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("repository.GetAll collect: %w", err)
 	}
 
 	return toModels(records), nil
 }
 
-func (r *ApplicationRepository) GetByID(ctx context.Context, id int64) (model.Application, error) {
+func (r *ApplicationRepository) GetByID(ctx context.Context, userID, id int64) (model.Application, error) {
 	query := `
-SELECT id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at
+SELECT id, user_id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at
 FROM applications
-WHERE id = $1;`
+WHERE id = $1 AND user_id = $2;`
 
-	rows, err := r.pool.Query(ctx, query, id)
+	rows, err := r.pool.Query(ctx, query, id, userID)
 	if err != nil {
-		return model.Application{}, err
+		return model.Application{}, fmt.Errorf("repository.GetByID query: %w", err)
 	}
 
 	record, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[applicationRecord])
@@ -53,21 +54,22 @@ WHERE id = $1;`
 		if errors.Is(err, pgx.ErrNoRows) {
 			return model.Application{}, model.ErrNotFound
 		}
-		return model.Application{}, err
+		return model.Application{}, fmt.Errorf("repository.GetByID scan: %w", err)
 	}
 
 	return record.toModel(), nil
 }
 
-func (r *ApplicationRepository) Create(ctx context.Context, input model.CreateApplicationInput) (model.Application, error) {
+func (r *ApplicationRepository) Create(ctx context.Context, userID int64, input model.CreateApplicationInput) (model.Application, error) {
 	query := `
-INSERT INTO applications (company, position, vacancy_url, salary_min, salary_max, status)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at;`
+INSERT INTO applications (user_id, company, position, vacancy_url, salary_min, salary_max, status)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, user_id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at;`
 
 	rows, err := r.pool.Query(
 		ctx,
 		query,
+		userID,
 		input.Company,
 		input.Position,
 		input.VacancyURL,
@@ -76,18 +78,18 @@ RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, cr
 		string(input.Status),
 	)
 	if err != nil {
-		return model.Application{}, err
+		return model.Application{}, fmt.Errorf("repository.Create query: %w", err)
 	}
 
 	record, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[applicationRecord])
 	if err != nil {
-		return model.Application{}, err
+		return model.Application{}, fmt.Errorf("repository.Create scan: %w", err)
 	}
 
 	return record.toModel(), nil
 }
 
-func (r *ApplicationRepository) Update(ctx context.Context, id int64, updateFn func(app *model.Application) error) (model.Application, error) {
+func (r *ApplicationRepository) Update(ctx context.Context, userID, id int64, updateFn func(app *model.Application) error) (model.Application, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return model.Application{}, fmt.Errorf("repository.Update begin tx: %w", err)
@@ -97,12 +99,12 @@ func (r *ApplicationRepository) Update(ctx context.Context, id int64, updateFn f
 	}()
 
 	selectQuery := `
-SELECT id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at
+SELECT id, user_id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at
 FROM applications
-WHERE id = $1
+WHERE id = $1 AND user_id = $2
 FOR UPDATE;`
 
-	rows, err := tx.Query(ctx, selectQuery, id)
+	rows, err := tx.Query(ctx, selectQuery, id, userID)
 	if err != nil {
 		return model.Application{}, fmt.Errorf("repository.Update select: %w", err)
 	}
@@ -123,8 +125,8 @@ FOR UPDATE;`
 	updateQuery := `
 UPDATE applications
 SET company = $1, position = $2, vacancy_url = $3, salary_min = $4, salary_max = $5, status = $6, updated_at = NOW()
-WHERE id = $7
-RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at;`
+WHERE id = $7 AND user_id = $8
+RETURNING id, user_id, company, position, vacancy_url, salary_min, salary_max, status, created_at, updated_at;`
 
 	rows, err = tx.Query(
 		ctx,
@@ -136,6 +138,7 @@ RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, cr
 		app.SalaryMax,
 		string(app.Status),
 		id,
+		userID,
 	)
 	if err != nil {
 		return model.Application{}, fmt.Errorf("repository.Update update: %w", err)
@@ -156,12 +159,12 @@ RETURNING id, company, position, vacancy_url, salary_min, salary_max, status, cr
 	return updatedRecord.toModel(), nil
 }
 
-func (r *ApplicationRepository) Delete(ctx context.Context, id int64) error {
-	query := `DELETE FROM applications WHERE id = $1;`
+func (r *ApplicationRepository) Delete(ctx context.Context, userID, id int64) error {
+	query := `DELETE FROM applications WHERE id = $1 AND user_id = $2;`
 
-	tag, err := r.pool.Exec(ctx, query, id)
+	tag, err := r.pool.Exec(ctx, query, id, userID)
 	if err != nil {
-		return err
+		return fmt.Errorf("repository.Delete exec: %w", err)
 	}
 
 	if tag.RowsAffected() == 0 {
